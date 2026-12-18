@@ -250,13 +250,13 @@ test("a cancelled snapshot cannot show late badges", async (t) => {
   assert(!events.some(Array.isArray));
 });
 
-test("a link that changes during review fails the final native check", async (t) => {
+test("a link that changes during review is looked up again before the final native check", async (t) => {
   const { numbers, state, events } = setup(t, [{ ...save, role: "link" }]);
   await numbers.run("show");
   state.onReview = () => {
     state.valid = false;
   };
-  await assert.rejects(numbers.run(1), /target changed/);
+  await assert.rejects(numbers.run(1), /control moved/);
   assert.deepEqual(events.slice(1), [
     "hide",
     ["matches", "a"],

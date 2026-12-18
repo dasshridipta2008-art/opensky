@@ -956,9 +956,8 @@ app
             await check('said === "Working"');
             secondLaunch([], false);
             assert(bar.isFocused());
-            await check(
-              'mode === "paused" && said === "Paused. You took over."',
-            );
+            // Returning to the bar no longer pauses the request.
+            await check('said !== "Paused. You took over."');
           } finally {
             bar.blur = blur;
             driver.press = press;
@@ -1044,23 +1043,18 @@ app
       offset = 17;
       items = null;
       await send("screenshot");
-      if (process.platform === "linux") {
-        await check('mode==="paused" && said==="Paused. You took over."');
-        assert.equal(items, null);
-      } else {
-        await until(() => items, "a screenshot while the mouse moves");
-        await check('said==="Screenshot copied"');
-      }
-      // Typing takes over everywhere.
+      await until(() => items, "a screenshot while the mouse moves");
+      await check('said==="Screenshot copied"');
+      // Typing by hand no longer pauses anything.
       firstRead = true;
       offset = 0;
       items = null;
       driver.typing = () => true;
       await send("screenshot");
-      await check('mode==="paused" && said==="Paused. You took over."');
-      assert.equal(items, null);
+      await until(() => items, "a screenshot while someone types");
+      await check('said==="Screenshot copied"');
       driver.typing = () => false;
-      console.log("Moving the mouse is fine, and typing takes over");
+      console.log("Moving the mouse or typing never pauses Opensky");
       await require("./smoke-workflows")({ bar, driver, send, check });
     } finally {
       screen.getCursorScreenPoint = originalCursor;

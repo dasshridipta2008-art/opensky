@@ -51,9 +51,26 @@ function repeats(attempt, retry) {
     Math.abs(attempt.y - retry.y) < 5
   );
 }
+// A change nobody asked for. The caller skips this one action without a popup.
 const stale = () => {
-  throw Error("Paused · The target changed. Ask again.");
+  const error = Error("Paused · The target changed. Ask again.");
+  error.skipped = true;
+  throw error;
 };
+// Look for the same control again: same label, same kind, same window. Where
+// two look-alikes exist, only pick one when a wrong click would cost nothing.
+function sameControl(map, item, kind) {
+  const twins = (map || []).filter(
+    (c) =>
+      c.name === item.name &&
+      c.role === item.role &&
+      c.target.window === item.target.window,
+  );
+  if (twins.length === 1) return twins[0];
+  if (twins.length < 2 || kind) return null;
+  const gap = (c) => Math.hypot(c.x - item.x, c.y - item.y);
+  return twins.reduce((a, b) => (gap(b) < gap(a) ? b : a));
+}
 
 class Guard {
   constructor({
@@ -200,14 +217,31 @@ class Guard {
     this.cached = null;
     return cached && performance.now() - cached.at < 180 ? cached.frame : null;
   }
-  async before(step, check, { requireReview = false } = {}) {
+  // The control moved after it was chosen. Read the screen again and look for
+  // it by name and kind. One look, then up to two quiet retries.
+  async refind(item, kind) {
+    const { signal } = this;
+    for (let i = 0; i < 3; i++) {
+      if (i) await this.delay(150);
+      signal.throwIfAborted();
+      const found = sameControl(await this.map(), item, kind);
+      signal.throwIfAborted();
+      if (!found) continue;
+      const frame = await this.read();
+      signal.throwIfAborted();
+      if (frame) return { item: found, frame };
+    }
+    return null;
+  }
+  async before(step, check, { requireReview = false, approved = false } = {}) {
+    const original = step;
     const { signal, observation } = this;
     this.cached = null;
     signal.throwIfAborted();
     if (this.unverified && !observation?.map && mutates(step))
       throw Error("Paused · Waiting for a new screen.");
     const click = step.action.includes("click");
-    const item =
+    let item =
       click && step.x != null && observation
         ? hit(await (observation.map ??= this.map()), step.x, step.y)
         : null;
@@ -220,7 +254,7 @@ class Guard {
     const review = needsReview(step, item);
     if (!click && !review) return {};
     await check();
-    const frame = observation?.frame ?? (await this.read());
+    let frame = observation?.frame ?? (await this.read());
     signal.throwIfAborted();
     if (!frame) stale();
     if (!observation && !this.observation)
@@ -229,7 +263,9 @@ class Guard {
     // reduced model prompts. Always review its sensitive steps.
     const app = review ? this.front() : null;
     const kind = review ? cost(step, { item, app }) : null;
-    if (review && (requireReview || this.asks(step, item, kind))) {
+    // A click that was already approved and then had to follow a moved control
+    // is the same click on the same named control, so it isn't asked again.
+    if (review && !approved && (requireReview || this.asks(step, item, kind))) {
       const typed = this.typed;
       const words = await this.written(app, item);
       signal.throwIfAborted();
@@ -256,13 +292,26 @@ class Guard {
     }
     // A target must still look as it did in the proposal after confirmation.
     // This also protects unlabelled controls and apps with no accessibility API.
+    // A control that has slid to a new place is found again by its name.
+    // Only a control that has gone completely ends this one action.
     {
       const now = await this.read();
       signal.throwIfAborted();
-      if (!this.patchMatches(frame, now, step)) stale();
+      if (!this.patchMatches(frame, now, step)) {
+        const moved = click && item ? await this.refind(item, kind) : null;
+        if (!moved) stale();
+        item = moved.item;
+        frame = moved.frame;
+        step = { ...step, x: item.x, y: item.y };
+        this.observation = { frame, map: [item] };
+        this.attempt = signature(step, item);
+      }
     }
     await check();
-    if (!item) return { frame };
+    // `step` is only sent back when the control moved, so the caller clicks
+    // where the control is now.
+    const shifted = step !== original ? { step } : {};
+    if (!item) return { frame, ...shifted };
     if (centerButton(step, item)) {
       // Native activation can await a slow app. Preserve takeover while it runs.
       let paused;
@@ -291,17 +340,27 @@ class Guard {
         throw Error(
           "Paused · Couldn’t confirm this button. No second click was sent.",
         );
-      return { pressed: true };
+      return { pressed: true, ...shifted };
     }
-    return { frame, target: item.target };
+    return { frame, target: item.target, item, kind, ...shifted };
   }
-  async recheck({ target, frame }, step) {
+  // Just before the click goes out. If the control slid since it was chosen,
+  // find it again and ask the caller to click it where it is now.
+  async recheck({ target, frame, item, kind }, step) {
     const { signal } = this;
-    if (target && !(await this.access.run("matches", target))) stale();
+    if (!target || (await this.access.run("matches", target))) {
+      signal.throwIfAborted();
+      const now = await this.read();
+      signal.throwIfAborted();
+      if (this.patchMatches(frame, now, step)) return;
+    }
     signal.throwIfAborted();
-    const now = await this.read();
-    signal.throwIfAborted();
-    if (!this.patchMatches(frame, now, step)) stale();
+    const found = item ? await this.refind(item, kind) : null;
+    if (!found) stale();
+    this.observation = { frame: found.frame, map: [found.item] };
+    const error = Error("The control moved. Clicking it where it is now.");
+    error.moved = { ...step, x: found.item.x, y: found.item.y };
+    throw error;
   }
   // `arrived` means the pointer was on the target when the click went out. Then
   // an unchanged picture doesn't stop what follows, such as typing into the box

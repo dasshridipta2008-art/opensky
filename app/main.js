@@ -115,7 +115,6 @@ const { Login, LOGIN_FLAG } = require("./login");
 const {
   pointerMode,
   movedDuringAction,
-  watchMovement,
   typeWindowsText,
 } = require("./input-guard");
 const { language, translate } = require("./i18n");
@@ -259,25 +258,27 @@ function problem(message) {
     if (!answered || answered.why === "stop") return;
     return end("notice", unanswered(answered.why, answered.effect, tr));
   }
-  if (original === "Paused · You took control")
-    return end("paused", tr("Paused. You took over."));
-  // There is nothing to carry on, set up or switch to in local-only mode.
-  if (waylandOnly)
-    return end("notice", {
-      title: tr(
-        original.startsWith("Paused · ") ? "Paused" : "That didn’t work",
-      ),
-      text: original.startsWith("Paused · ")
-        ? tr(message).replace(/^[^·]+· /, "")
-        : tr(message),
-      right: { label: tr("OK"), act: "dismiss" },
-    });
-  if (original.startsWith("Paused · ") || original === "Cancelled")
+  // Nothing pops up when the target moved or you took over. Opensky just
+  // ends that action and waits for the next request.
+  if (
+    original === "Paused · You took control" ||
+    original.startsWith("Paused · The target changed") ||
+    original === "Cancelled"
+  )
+    return;
+  // Any other pause is only a note. It never waits for a button.
+  if (original.startsWith("Paused · "))
     return end("notice", {
       title: tr("Paused"),
       text: tr(message).replace(/^[^·]+· /, ""),
-      left: { label: tr("Stop"), act: "dismiss" },
-      right: { label: tr("Carry on"), act: "carry" },
+      right: { label: tr("OK"), act: "dismiss" },
+    });
+  // There is nothing to set up or switch to in local-only mode.
+  if (waylandOnly)
+    return end("notice", {
+      title: tr("That didn’t work"),
+      text: tr(message),
+      right: { label: tr("OK"), act: "dismiss" },
     });
   end(
     "notice",
@@ -1140,30 +1141,19 @@ function disarm() {
 function arm() {
   handBack();
   disarm();
-  const moved = watchMovement(config.pointerMode);
   let reading = false;
   const id = (monitor = setInterval(
     async () => {
       if (reading) return;
       reading = true;
-      let current;
       try {
-        current = await cursor();
+        // Only a broken pointer reading stops Opensky. Moving the mouse,
+        // typing or clicking the bar no longer pauses it.
+        await cursor();
       } catch (e) {
         if (id === monitor) stop(e.message);
-        return;
       } finally {
         reading = false;
-      }
-      if (id !== monitor) return;
-      if (bar.isDestroyed()) return disarm();
-      if (
-        (!ownPointer && moved(current)) ||
-        driver.typing() ||
-        bar.isFocused()
-      ) {
-        live?.interrupt();
-        finish(tr("Paused. You took over."), "paused");
       }
     },
     driver.hypr ? 140 : 45,
@@ -1363,19 +1353,27 @@ async function execute(steps, localOnly, resolveStep) {
     const current = await cursor();
     if (reviewed && !ownPointer) last = current;
     if (token !== epoch) throw Error("Cancelled");
-    if (tookMouse(last, current) || bar.isFocused() || driver.typing())
-      throw Error("Paused · You took control");
     return current;
   };
-  for (const [index, step] of steps.entries()) {
-    let s = step;
-    if (resolveStep) {
+  // A control that slid is clicked again where it is now, at most twice.
+  // One that is gone ends only that action, with nothing shown.
+  let redo = null,
+    moves = 0;
+  const skipped = (e) => !!(e?.skipped || (e?.moved && moves >= 2));
+  const note =
+    "That control moved or is gone, so this action was skipped. Look at the new image before continuing.";
+  steps: for (let index = 0; index < steps.length; index++) {
+    const step = steps[index];
+    let s = redo || step;
+    if (!redo) moves = 0;
+    if (resolveStep && !redo) {
       await check();
       s = await resolveStep(step, check);
       await check();
       if (!s) continue;
       validate([s]);
     }
+    redo = null;
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
     const pointerInput = a.includes("click") || a === "scroll";
@@ -1412,10 +1410,22 @@ async function execute(steps, localOnly, resolveStep) {
       ownPointer && s.x != null && (a === "move" || pointerInput)
         ? showPointer(s)
         : null;
-    const before = localOnly
-      ? {}
-      : await guard.before(s, check, { requireReview: !!resolveStep });
+    let before;
+    try {
+      before = localOnly
+        ? {}
+        : await guard.before(s, check, {
+            requireReview: !!resolveStep,
+            approved: moves > 0,
+          });
+    } catch (e) {
+      if (!skipped(e)) throw e;
+      result = [result, note].filter(Boolean).join(" ");
+      break steps;
+    }
     if (token !== epoch) throw Error("Cancelled");
+    // The control moved, so click it where it is now.
+    if (before.step) s = before.step;
     let arrived = false;
     const verify = async () => {
       if (localOnly) return;
@@ -1495,7 +1505,21 @@ async function execute(steps, localOnly, resolveStep) {
       await shown;
       await check();
       if (pointerInput && visibility.park(at)) await delay(35);
-      if (a.includes("click") && !localOnly) await guard.recheck(before, s);
+      if (a.includes("click") && !localOnly) {
+        try {
+          await guard.recheck(before, s);
+        } catch (e) {
+          if (e?.moved && moves < 2) {
+            moves++;
+            redo = e.moved;
+            index--;
+            continue steps;
+          }
+          if (!skipped(e)) throw e;
+          result = [result, note].filter(Boolean).join(" ");
+          break steps;
+        }
+      }
       const send = (place) => {
         if (a === "scroll") return driver.scroll(s.dy);
         tapPointer();
@@ -1536,7 +1560,19 @@ async function execute(steps, localOnly, resolveStep) {
       }
       if (a.includes("click")) {
         if (!localOnly) {
-          await guard.recheck(before, s);
+          try {
+            await guard.recheck(before, s);
+          } catch (e) {
+            if (e?.moved && moves < 2) {
+              moves++;
+              redo = e.moved;
+              index--;
+              continue steps;
+            }
+            if (!skipped(e)) throw e;
+            result = [result, note].filter(Boolean).join(" ");
+            break steps;
+          }
           await check();
         }
         await driver.click(

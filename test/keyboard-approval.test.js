@@ -136,10 +136,9 @@ for (const platform of ["win32", "darwin", "linux"]) {
       for (const stop of [false, true]) {
         const desk = desktop(platform);
         desk.onReview = () => (stop ? desk.cancel() : desk.frame++);
-        await assert.rejects(
-          desk.act([type]),
-          stop ? /aborted|Cancelled/ : /target changed/,
-        );
+        // A changed screen skips this one action quietly. Stop still aborts.
+        if (stop) await assert.rejects(desk.act([type]), /aborted|Cancelled/);
+        else assert.match(await desk.act([type]), /skipped/);
         assert.deepEqual(desk.keys, []);
       }
     },
@@ -217,8 +216,10 @@ test("Stop and pointer takeover during a pending focus lookup prevent dispatch",
     if (stop) desk.cancel();
     else desk.x += 100;
     lookup.resolve("editor");
-    await assert.rejects(pending, stop ? /aborted|Cancelled/ : /took control/);
-    assert.deepEqual(desk.keys, []);
+    // Moving the mouse no longer pauses anything. Only Stop prevents the key.
+    if (stop) await assert.rejects(pending, /aborted|Cancelled/);
+    else await pending;
+    assert.equal(desk.keys.length, stop ? 0 : 1);
   }
 });
 
@@ -234,17 +235,18 @@ for (const platform of ["win32", "darwin"])
     // The last move hands the mouse back. It isn't left on the target.
     assert.notDeepEqual(desk.moves.at(-1), [700, 300]);
   });
-test("typing by hand, or a click into another window, still stops it", async () => {
+test("typing by hand no longer pauses, but typing into another window still never happens", async () => {
   for (const platform of ["win32", "darwin"]) {
     const typing = desktop(platform);
     typing.driver.typing = () => typing.approvals.length > 0;
-    await assert.rejects(typing.act([click]), /You took control/);
-    assert.deepEqual(typing.clicks, []);
+    await typing.act([click]);
+    assert.equal(typing.clicks.length, 1);
     const other = desktop(platform);
     other.onReview = () => {
       other.x += 200;
       other.focus = "chat";
     };
+    // Typing into the wrong window never happens. It ends with no popup.
     await assert.rejects(other.act([type]), /target changed/);
     assert.deepEqual(other.keys, []);
   }
@@ -278,11 +280,11 @@ test("darwin can type in an app that never names its window", async () => {
   await desk.act([type]);
   assert.deepEqual(desk.keys, [["7:0", "hello"]]);
 });
-test("linux still stops when the mouse moves, because there is only one", async () => {
+test("linux no longer pauses when the mouse moves", async () => {
   const desk = desktop("linux");
   const { press } = desk.driver;
-  desk.driver.press = (key) => (press(key), (desk.x += 200), desk.frame++);
+  desk.driver.press = (key) => (press(key), (desk.x += 200));
   const tab = { action: "press", text: "tab" };
-  await assert.rejects(desk.act([tab, tab]), /You took control/);
-  assert.equal(desk.keys.length, 1);
+  await desk.act([tab, tab]);
+  assert.equal(desk.keys.length, 2);
 });

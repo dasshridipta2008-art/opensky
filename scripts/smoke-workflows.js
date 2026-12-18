@@ -43,23 +43,17 @@ module.exports = async function testReplay({ bar, driver, send, check }) {
     await send('save workflow mixed ["label Ready","scroll down"]');
     await check('said==="Saved mixed"');
     await send("run workflow mixed");
-    await check('mode==="paused" && said==="Paused. You took over."');
-    assert.equal(frame, 0);
-    assert.deepEqual(scrolls, []);
+    await check('said==="Workflow complete"');
+    assert.deepEqual(scrolls, [600]);
+    scrolls.length = 0;
     bar.isFocused = original.isFocused;
-    console.log("Retained focus allows labels and blocks mixed workflows");
+    console.log("Retained focus no longer pauses a mixed workflow");
     await send('save workflow twice ["scroll down","scroll down"]');
     await check('said==="Saved twice"');
     await send("run workflow twice");
-    if (process.platform === "linux") {
-      await check('mode==="paused" && said==="Paused. You took over."');
-      assert.deepEqual(scrolls, [600]);
-      assert.equal(frame, 2);
-    } else {
-      await check('said==="Workflow complete"');
-      assert.deepEqual(scrolls, [600, 600]);
-    }
-    console.log("A moving mouse pauses a workflow only on Linux");
+    await check('said==="Workflow complete"');
+    assert.deepEqual(scrolls, [600, 600]);
+    console.log("A moving mouse never pauses a workflow");
   } finally {
     driver.scroll = original.scroll;
     driver.move = original.move;

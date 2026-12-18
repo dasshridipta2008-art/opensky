@@ -402,7 +402,6 @@ test("reducing model prompts never waives sensitive workflow approvals", async (
 
 test("if an approved target changes, or a native press fails, never retry with the pointer", async () => {
   for (const options of [
-    { screen: ["changed"] },
     { press: () => false },
     {
       press: () => {
@@ -416,8 +415,74 @@ test("if an approved target changes, or a native press fails, never retry with t
     });
     await guard.observe("before");
     await assert.rejects(guard.before(click, noop), /Paused/);
-    assert.deepEqual(events, options.screen ? ["ask"] : ["ask", "press"]);
+    assert.deepEqual(events, ["ask", "press"]);
   }
+});
+test("a button that slid is found again by name and pressed where it is now", async () => {
+  let looks = 0;
+  const slid = { ...button, y: 600 };
+  const { guard, events } = setup({
+    screen: ["changed"],
+    snapshot: () => view(looks++ ? slid : button),
+  });
+  await guard.observe("before");
+  const done = await guard.before(click, noop);
+  assert.equal(done.pressed, true);
+  assert.equal(done.step.y, 775);
+  // It was approved once and is never asked about again.
+  assert.deepEqual(events, ["ask", "press"]);
+});
+test("a control that is completely gone ends only that action, without a popup", async () => {
+  let looks = 0;
+  const { guard, events } = setup({
+    screen: ["changed"],
+    snapshot: () => view(...(looks++ ? [] : [button])),
+  });
+  await guard.observe("before");
+  await assert.rejects(guard.before(click, noop), (e) => e.skipped === true);
+  assert(!events.includes("press"));
+});
+test("look-alike controls are only told apart when a wrong click costs nothing", async () => {
+  for (const [name, pressed] of [
+    ["Search", true],
+    ["Delete", false],
+  ]) {
+    let looks = 0;
+    const here = { ...button, name };
+    const twins = [
+      { ...here, id: "a", y: 600 },
+      { ...here, id: "b", y: 100 },
+    ];
+    const { guard, events } = setup({
+      reviewMode: () => "matters",
+      allow: true,
+      screen: ["changed"],
+      snapshot: () => view(...(looks++ ? twins : [here])),
+    });
+    await guard.observe("before");
+    if (pressed) await guard.before(click, noop);
+    else
+      await assert.rejects(
+        guard.before(click, noop),
+        (e) => e.skipped === true,
+      );
+    assert.equal(events.includes("press"), pressed, name);
+  }
+});
+test("a control that slides just before the click is clicked where it is now", async () => {
+  let looks = 0;
+  const slid = { ...button, y: 600 };
+  const { guard } = setup({
+    screen: ["before", "moved"],
+    snapshot: () => view(looks++ ? slid : button),
+  });
+  const off = { action: "click", x: 520, y: 520 };
+  await guard.observe("before");
+  const done = await guard.before(off, noop);
+  await assert.rejects(
+    guard.recheck(done, off),
+    (e) => e.moved?.y === 775 && !e.skipped,
+  );
 });
 test("a fresh patch is checked at the raw click even if the app lacks controls", async () => {
   const { guard, events } = setup({
