@@ -118,9 +118,10 @@ const {
   typeWindowsText,
 } = require("./input-guard");
 const { language, translate } = require("./i18n");
+const { AutoHide } = require("./autohide");
 let locale = "en";
 const tr = (text, values) => translate(locale, text, values);
-let visibility;
+let visibility, autohide;
 const provider = () =>
   config.provider || availableKey(config, providerEnv) || "chatgpt";
 let auth;
@@ -234,6 +235,8 @@ const status = (text) => {
 };
 // Show how a request ended: “done”, “reply”, “paused”, “missed” or “notice”.
 function end(kind, data) {
+  // A message with buttons stays in view long enough to read.
+  if (kind === "notice") autohide?.reveal(8000);
   ui("end", {
     kind,
     ...(kind === "notice" ? { notice: data } : { text: data }),
@@ -572,6 +575,7 @@ function settings() {
     languages: languageCatalog(),
     preferences: config.preferences || "",
     slow: !!config.slow,
+    autoHide: config.autoHide !== false,
     reviewMode: reviewMode(),
     shareControls: config.shareControls === true,
     // Only these desktops can name their buttons.
@@ -945,6 +949,7 @@ function choose(id) {
 // the way, or opening it for something else, doesn't.
 async function show({ listen = true } = {}) {
   if (!bar || bar.isDestroyed()) return;
+  autohide?.reveal();
   const opened =
     listen && !bar.isVisible() && !visibility?.parked && !setup?.active;
   if (visibility) visibility.parked = false;
@@ -2144,6 +2149,7 @@ function windowFor(file, options) {
   return win;
 }
 function cleanup() {
+  autohide?.stop();
   numbers.clear();
   guard.reset();
   epoch++;
@@ -2237,6 +2243,16 @@ else
     });
     toBar = mail(bar.webContents);
     visibility = new Visibility(bar);
+    // Linux desktops don't tell apps where the pointer is, so the bar stays.
+    autohide = new AutoHide({
+      win: bar,
+      screen,
+      enabled: () => !linux && config.autoHide !== false,
+      busy: () =>
+        busy || voice || reviewing() || numbers.active || !!setup?.active,
+      send: (tucked) => ui("tuck", tucked),
+    });
+    autohide.start();
     if (waylandOnly)
       bar.on("blur", () => {
         previous = undefined;

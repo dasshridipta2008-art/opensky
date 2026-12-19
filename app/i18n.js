@@ -496,6 +496,9 @@ const korean = {
   Easily: "민감하게",
   Less: "둔감하게",
   "Slower mouse": "느린 마우스",
+  "Hide the bar when idle": "대기 중에는 막대 숨기기",
+  "It slides away until you move to the top edge.":
+    "화면 맨 위로 마우스를 옮기면 다시 나타납니다.",
   "So you can follow along": "움직임을 따라 볼 수 있게",
   "Share button names": "버튼 이름 공유",
   "Helps your AI find things. Names can include private text.":
@@ -1225,6 +1228,9 @@ const simplifiedChinese = {
   Easily: "灵敏",
   Less: "迟缓",
   "Slower mouse": "放慢鼠标",
+  "Hide the bar when idle": "空闲时隐藏栏",
+  "It slides away until you move to the top edge.":
+    "把鼠标移到屏幕顶部边缘时会重新出现。",
   "So you can follow along": "方便你看清操作",
   "Share button names": "共享按钮名称",
   "Helps your AI find things. Names can include private text.":
@@ -2005,6 +2011,9 @@ const traditionalChinese = {
   Easily: "靈敏",
   Less: "遲緩",
   "Slower mouse": "放慢滑鼠",
+  "Hide the bar when idle": "閒置時隱藏列",
+  "It slides away until you move to the top edge.":
+    "把滑鼠移到螢幕頂端邊緣時會重新出現。",
   "So you can follow along": "方便你看清操作",
   "Share button names": "分享按鈕名稱",
   "Helps your AI find things. Names can include private text.":

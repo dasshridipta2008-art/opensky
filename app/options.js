@@ -9,6 +9,7 @@ const options = {
   autoListen: flag,
   localVoice: flag,
   slow: flag,
+  autoHide: flag,
   shareControls: flag,
   automaticUpdates: flag,
   reviewMode: (value) => ["matters", "all", "never"].includes(value),

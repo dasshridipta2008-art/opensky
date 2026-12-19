@@ -557,6 +557,9 @@ sky.on("ui", async (name, data) => {
     case "focus":
       if ($("settings").hidden) input.focus();
       break;
+    case "tuck":
+      document.body.classList.toggle("tucked", data === true);
+      break;
     case "opened":
       opened = true;
       listenOnOpen();

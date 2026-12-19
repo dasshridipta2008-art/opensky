@@ -507,6 +507,14 @@ const pages = {
             attempt((mode) => set("pointerMode", mode)),
           ),
         ),
+      // Moving the pointer to the top edge isn't visible to Linux desktops.
+      prefs.platform !== "linux" &&
+        toggles(
+          tr("Hide the bar when idle"),
+          tr("It slides away until you move to the top edge."),
+          prefs.autoHide,
+          attempt((on) => set("autoHide", on)),
+        ),
       toggles(
         tr("Slower mouse"),
         tr("So you can follow along"),
