@@ -1,5 +1,5 @@
 name: Build Windows installer
-# Click "Run workflow" on the Actions tab to build. The installer appears at the
+# Click "Run workflow" on the Actions tab to build. The app appears at the
 # bottom of the finished run, under "Artifacts".
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 60
     env:
-      # There is no signing certificate on a fork. Build an unsigned installer.
+      # There is no signing certificate on a fork. Build an unsigned app.
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,20 +24,18 @@ jobs:
           cache: npm
       - run: node scripts/check-lockfile.js
       - run: npm ci --ignore-scripts
-      # Builds the speech and vision programs that the installer carries.
+      # Builds the speech and vision programs that the app carries.
       - run: npm run servers
-      - name: Build the installer
-        run: npx electron-builder --win nsis --x64 --publish never
-      - name: Check the installer exists
+      - name: Build the Windows app
+        run: npx electron-builder --win dir --x64 --publish never
+      - name: Check the Windows app exists
         shell: bash
         run: |
-          version=$(node -p 'require("./package.json").version')
-          test -f "dist/Opensky-$version-win-x64-Setup.exe"
-          ls -l dist/*.exe
+          ls -l dist/win-unpacked/*.exe
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Opensky-Windows-x64-Installer
           retention-days: 30
           compression-level: 0
           if-no-files-found: error
-          path: dist/*-Setup.exe
+          path: dist/win-unpacked
